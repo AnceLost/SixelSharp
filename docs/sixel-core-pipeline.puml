@@ -1,0 +1,137 @@
+@startuml sixel-core-pipeline
+title SixelSharp: квантование, Sixel-кодирование и вывод
+skinparam shadowing false
+skinparam defaultFontName "Sans"
+skinparam activityBackgroundColor #F7F9FC
+skinparam activityBorderColor #4A6FA5
+skinparam activityDiamondBackgroundColor #FFF4D6
+skinparam partitionBorderColor #4A6FA5
+
+start
+:Вход: RgbaImage\n(width, height, Rgba32[]);
+
+partition "Квантование — ColorQuantizer.Quantize" {
+  :BuildHistogram(image);
+  note right
+    5 бит на канал → 32×32×32 = 32768 корзин.
+    Rgba32.CompositeOnBlack() убирает alpha.
+    В корзине копятся Count, R, G, B.
+  end note
+
+  :MedianCut.BuildPalette(points, MaxColors);
+  note right
+    Box.Create: границы и канал с максимальным Range.
+    Выбор бокса по score = Population × Range.
+    Сортировка по каналу, FindWeightedMedian,
+    затем Average → RgbColor.
+    Повтор, пока боксов < MaxColors.
+  end note
+
+  :new NearestColorLookup(palette);
+  note right
+    Кэш short[32×32×32], изначально −1.
+    Find(r, g, b) ищет по центру 5-битной корзины
+    и запоминает индекс → O(1) после первого обращения.
+  end note
+
+  if (options.Dither?) then (да)
+    :FloydSteinbergDitherer.Map(\n  image, palette, lookup);
+    note right
+      Ошибка распределяется с весами
+      7/16, 3/16, 5/16, 1/16.
+      Ошибки хранятся ×16 в int[],
+      две строки: current и next.
+    end note
+  else (нет)
+    :MapWithoutDithering(image, lookup);
+    note right
+      Для каждого пикселя:
+      CompositeOnBlack → lookup.Find.
+    end note
+  endif
+
+  :new IndexedImage(width, height,\n  indices, palette);
+  note right
+    Проверка размеров и диапазона индексов.
+    BandHeight = 6.
+  end note
+}
+
+partition "Кодирование — SixelEncoder.Encode" {
+  :WriteHeader(writer, W, H);
+  note right
+    ESC P q
+    "1;1;W;H   (raster attributes,
+    если WriteRasterAttributes)
+  end note
+
+  :WritePalette(writer, palette);
+  note right
+    Для каждого цвета:
+    #i;2;R;G;B
+    компоненты в процентах 0..100.
+  end note
+
+  while (Есть ещё band?) is (да)
+    :image.GetBand(bandIndex);
+    note right
+      Band: до 6 строк, срез Indices
+      без копирования пикселей.
+    end note
+
+    :Построить связные списки вхождений\nпо каждому цвету;
+    note right
+      headBuffer / tailBuffer — первый и последний
+      occurrence цвета.
+      nextBuffer — следующий occurrence.
+      columnBuffer — x, bitBuffer — бит строки.
+      Буферы из ArrayPool.
+    end note
+
+    while (Есть ещё цвет в band?) is (да)
+      :writer.WriteByte('#');\nwriter.WriteInt(color);
+      :WriteColorColumns(head, next,\n  columns, bits, runWriter);
+      note right
+        Идём по столбцам цвета по возрастанию x.
+        mask = сумма bit(строка).
+        Промежутки заполняются '?'.
+        Символ данных = 0x3F + mask.
+        runWriter.Add(symbol, count) копит символы:
+        при N ≥ 4 пишется !N<char>, иначе литералы.
+        В конце метода — runWriter.Flush().
+      end note
+
+      if (Это не последний цвет?) then (да)
+        :writer.WriteByte('$');
+        note right: возврат к левому краю band'а
+      endif
+    endwhile
+
+    if (Это не последний band?) then (да)
+      :writer.WriteByte('-');
+      note right: переход на следующий band
+    endif
+  endwhile
+
+  :writer.WriteByte(ESC);\nwriter.WriteByte(ST);
+  note right: ESC + обратный слэш завершает DCS
+  :writer.Flush();
+}
+
+partition "Вывод" {
+  if (Куда писать?) then (stdout)
+    :Console.OpenStandardOutput();
+  else (файл, -o)
+    :new FileStream(path, Create,\n  64 KiB, SequentialScan);
+  endif
+
+  :Записать накопленный буфер\nв поток;
+  if (Ошибка IOException?) then (да)
+    :ExitCode.Error (1);
+  else (нет)
+    :ExitCode.Success (0);
+  endif
+}
+
+stop
+@enduml

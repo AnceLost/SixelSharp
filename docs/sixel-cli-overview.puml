@@ -1,0 +1,70 @@
+@startuml sixel-cli-overview
+title SixelSharp: общая схема CLI
+skinparam shadowing false
+skinparam defaultFontName "Sans"
+skinparam activityBackgroundColor #F7F9FC
+skinparam activityBorderColor #4A6FA5
+skinparam activityDiamondBackgroundColor #FFF4D6
+
+start
+
+:Program.cs
+new CliApplication(
+  CliProfile.VsCodeLinux,
+  stdout, stderr);
+
+:Run(args);
+
+:CommandParser.Parse(args);
+note right
+  Возвращает CliOptions / ParseResult.
+  Команды: detect, info, render.
+  Опции: -o, --width, --height,
+  --colors, --no-dither,
+  --no-downscale, --strict, --force.
+end note
+
+if (Какая команда?) then (detect)
+  :TerminalDetector.Detect(environment);
+  note right
+    Читает TERM, TERM_PROGRAM,
+    WT_SESSION, KITTY_WINDOW_ID.
+  end note
+  :Отчёт: терминал и SupportsSixel;
+  :ExitCode 0 или 2;
+
+elseif (info)
+  :ImageLoader.Load(path, limits);
+  note right
+    ImageSizer.Fit вписывает
+    в лимиты CliProfile.
+  end note
+  :ColorQuantizer.Quantize(image, options);
+  :Отчёт: формат, размеры, цвета;
+  :ExitCode 0;
+
+elseif (render)
+  :TerminalDetector.Detect
+  (только stdout и без --force);
+  :ImageLoader.Load(path, limits);
+  :SixelEncoder.Encode(image, output);
+  note right
+    ColorQuantizer → IndexedImage.
+    SixelStreamWriter → байты.
+  end note
+  :stdout или FileStream (-o);
+  :ExitCode 0, 1, 2 или 4;
+
+else (help / version / ошибка)
+  :Справка, версия или сообщение;
+  :ExitCode 0 или 1;
+endif
+
+stop
+
+legend bottom
+  CliApplication возвращает ExitCode 0..4.
+  В stdout — только Sixel или отчёт,
+  диагностика — в stderr.
+endlegend
+@enduml

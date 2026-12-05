@@ -1,0 +1,276 @@
+@startuml sixel-core-classes
+title SixelSharp: ключевые классы и зависимости
+skinparam shadowing false
+skinparam defaultFontName "Sans"
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+set namespaceSeparator none
+
+package "Sixel.Cli.Common" {
+  class CliApplication {
+    - _profile : CliProfile
+    - _standardOutput : Stream
+    - _diagnostics : TextWriter
+    + Run(args) : int
+    - RunDetect() : int
+    - RunInfo(options) : int
+    - RunRender(options) : int
+    - GetLimits(options)
+  }
+
+  class CommandParser <<static>> {
+    + Parse(args) : ParseResult
+  }
+
+  class ImageLoader <<static>> {
+    + Load(path, maxWidth, maxHeight) : LoadedImage
+  }
+
+  class ImageSizer <<static>> {
+    + Fit(width, height, maxWidth, maxHeight) : ImageSize
+  }
+
+  class CliProfile <<record>> {
+    + ExecutableName : string
+    + DisplayName : string
+    + TargetKind : TerminalKind
+    + MaxWidth : int
+    + MaxHeight : int
+    + DownscaleByDefault : bool
+    + VsCodeLinux : CliProfile
+    + WindowsTerminal : CliProfile
+  }
+
+  class CliOptions <<record>> {
+    + Command : CliCommand
+    + ImagePath : string?
+    + OutputPath : string?
+    + Width / Height : int?
+    + Colors : int
+    + Dither : bool
+    + Downscale : bool
+    + Force / Strict : bool
+    + Help / Version : bool
+  }
+
+  class ParseResult <<record>> {
+    + Options : CliOptions
+    + Error : string?
+    + IsSuccess : bool
+  }
+
+  class LoadedImage <<record>> {
+    + Image : RgbaImage
+    + FormatName : string
+    + OriginalWidth / OriginalHeight : int
+    + WasResized : bool
+  }
+
+  class ImageSize <<record struct>> {
+    + Width / Height : int
+  }
+
+  class ExitCode <<static>> {
+    + Success = 0
+    + Error = 1
+    + UnsupportedTerminal = 2
+    + InvalidImage = 3
+    + TooLarge = 4
+  }
+
+  enum CliCommand {
+    None
+    Detect
+    Info
+    Render
+  }
+}
+
+package "Sixel.Core" {
+  class SixelEncoder {
+    + Options : SixelEncoderOptions
+    + Encode(image : RgbaImage) : byte[]
+    + Encode(image : IndexedImage) : byte[]
+    + Encode(image : RgbaImage, output : Stream)
+    + Encode(image : IndexedImage, output : Stream)
+    - WriteHeader(writer, width, height)
+    - WritePalette(writer, palette)
+    - WriteBands(writer, image)
+    - WriteColorColumns(head, next, columns, bits, runWriter)
+  }
+
+  class SixelEncoderOptions {
+    + MaxColors : int
+    + Dither : bool
+    + WriteRasterAttributes : bool
+  }
+}
+
+package "Sixel.Core.Quantization" {
+  class ColorQuantizer <<static>> {
+    + Quantize(image, options) : IndexedImage
+    - BuildHistogram(image) : ColorPoint[]
+    - MapWithoutDithering(image, lookup) : byte[]
+  }
+
+  class QuantizationOptions {
+    + MaxColors : int
+    + Dither : bool
+    + Validate()
+  }
+
+  class MedianCut <<static>> {
+    + BuildPalette(points, maxColors) : Palette
+    - FindWeightedMedian(points, box) : int
+    - Average(points, box) : RgbColor
+  }
+
+  class NearestColorLookup {
+    - _palette : Palette
+    - _cache : short[32768]
+    + Find(r, g, b) : byte
+  }
+
+  class FloydSteinbergDitherer <<static>> {
+    + Map(image, palette, lookup) : byte[]
+  }
+
+  class ColorPoint <<record struct>> {
+    + R / G / B : byte
+    + Count : int
+  }
+}
+
+package "Sixel.Core.Encoding" {
+  class SixelStreamWriter {
+    - _stream : Stream
+    - _buffer : byte[]
+    + WriteByte(value)
+    + WriteInt(value)
+    + Flush()
+    + Dispose()
+  }
+
+  class SixelRunWriter {
+    - _writer : SixelStreamWriter
+    + Add(value, count)
+    + Flush()
+  }
+}
+
+package "Sixel.Core.Rendering" {
+  class RgbaImage {
+    + Width / Height : int
+    + Pixels : ReadOnlyMemory<Rgba32>
+    + FromRgbaBytes(width, height, rgba)
+  }
+
+  class Rgba32 <<struct>> {
+    + R / G / B / A : byte
+    + CompositeOnBlack() : RgbColor
+  }
+
+  class RgbColor <<record struct>> {
+    + R / G / B : byte
+    + ToPercent(component) : int
+  }
+
+  class Palette {
+    + Count : int
+    + MaxColors : int
+    + this[index] : RgbColor
+  }
+
+  class IndexedImage {
+    + Width / Height : int
+    + Palette : Palette
+    + Indices : ReadOnlyMemory<byte>
+    + BandCount : int
+    + GetBand(index) : Band
+    + BandHeight = 6
+  }
+
+  class Band <<readonly struct>> {
+    + StartRow / RowCount / Width : int
+    + Indices : ReadOnlySpan<byte>
+    + GetIndex(x, row) : byte
+    + GetMask(x, colorIndex) : byte
+  }
+}
+
+package "Sixel.Core.Detection" {
+  class TerminalDetector <<static>> {
+    + Detect() : TerminalCapabilities
+    + Detect(environment) : TerminalCapabilities
+  }
+
+  class TerminalCapabilities <<record>> {
+    + Kind : TerminalKind
+    + SupportsSixel : bool
+    + Summary : string
+    + DetectionSource : string?
+    + Warnings : IReadOnlyList<string>
+  }
+
+  class TerminalEnvironment {
+    + IsLinux / IsWindows / IsMacOS : bool
+    + Get(name) : string?
+    + Capture() : TerminalEnvironment
+  }
+
+  enum TerminalKind {
+    Unknown
+    VsCode
+    WindowsTerminal
+    Kitty
+    WezTerm
+    Iterm2
+  }
+}
+
+' --- CLI → Core ---
+CliApplication --> CommandParser : Parse
+CliApplication --> TerminalDetector : Detect
+CliApplication --> ImageLoader : Load
+CliApplication --> SixelEncoder : Encode
+CliApplication --> CliProfile : использует
+CliApplication ..> ExitCode : возвращает
+CommandParser ..> ParseResult : создаёт
+ParseResult --> CliOptions : содержит
+CliOptions --> CliCommand : содержит
+ImageLoader --> ImageSizer : Fit
+ImageLoader ..> LoadedImage : создаёт
+LoadedImage --> RgbaImage : содержит
+ImageSizer ..> ImageSize : создаёт
+TerminalDetector --> TerminalEnvironment : читает
+TerminalDetector ..> TerminalCapabilities : создаёт
+TerminalCapabilities --> TerminalKind
+
+' --- Кодирование ---
+SixelEncoder --> ColorQuantizer : Quantize
+SixelEncoder --> SixelStreamWriter : пишет байты
+SixelEncoder --> SixelRunWriter : RLE
+SixelEncoder ..> IndexedImage : читает
+SixelEncoder ..> SixelEncoderOptions : использует
+SixelEncoderOptions ..> QuantizationOptions : ToQuantizationOptions()
+
+' --- Квантование ---
+ColorQuantizer --> MedianCut : BuildPalette
+ColorQuantizer --> NearestColorLookup : создаёт
+ColorQuantizer --> FloydSteinbergDitherer : Map
+ColorQuantizer ..> QuantizationOptions : использует
+ColorQuantizer ..> IndexedImage : создаёт
+MedianCut --> ColorPoint : сортирует
+MedianCut ..> Palette : создаёт
+FloydSteinbergDitherer --> NearestColorLookup : Find
+FloydSteinbergDitherer ..> RgbaImage : читает
+NearestColorLookup --> Palette : ближайший цвет
+
+' --- Данные ---
+IndexedImage --> Palette : содержит
+IndexedImage --> Band : GetBand
+RgbaImage --> Rgba32 : содержит
+Rgba32 ..> RgbColor : CompositeOnBlack
+Palette --> RgbColor : содержит
+SixelRunWriter --> SixelStreamWriter : пишет через
+@enduml

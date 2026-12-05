@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Sixel.Core</RootNamespace>
+    <AssemblyName>Sixel.Core</AssemblyName>
+    <Description>Кодирование изображений в Sixel: квантование, палитра, band-кодирование и stream-вывод.</Description>
+  </PropertyGroup>
+
+</Project>

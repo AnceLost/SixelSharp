@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Sixel.Cli.WindowsTerminal</RootNamespace>
+    <AssemblyName>sixel-wt</AssemblyName>
+    <Description>Sixel CLI для Windows Terminal 1.22+.</Description>
+    <PublishSingleFile Condition="'$(PublishSingleFile)' == ''">false</PublishSingleFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Sixel.Cli.Common\Sixel.Cli.Common.csproj" />
+    <ProjectReference Include="..\Sixel.Core\Sixel.Core.csproj" />
+  </ItemGroup>
+
+</Project>
